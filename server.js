@@ -47,7 +47,7 @@ app.get("/test-otp", (req, res) => {
       </body>
     </html>
   );
-});
+
 app.post("/send-otp", async (req, res) => {
   const email = (req.body.email || "").trim().toLowerCase();
   if (!email) {
