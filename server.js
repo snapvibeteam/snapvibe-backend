@@ -1,4 +1,4 @@
-require("dotenv").config();
+ require("dotenv").config();
 const express = require("express");
 const nodemailer = require("nodemailer");
 const cors = require("cors");
@@ -18,7 +18,11 @@ const transporter = nodemailer.createTransport({
     pass: process.env.GMAIL_APP_PASSWORD
   }
 });
-app.get("/test-otp", (req, res) => { res.json({ status: "ok", email: "ankitgamerz512@gmail.com" }); 
+
+app.get("/test-otp", (req, res) => {
+  res.json({ status: "ok", email: "ankitgamerz512@gmail.com" });
+});
+
 app.post("/send-otp", async (req, res) => {
   const email = (req.body.email || "").trim().toLowerCase();
   if (!email) {
@@ -81,7 +85,7 @@ app.post("/verify-otp", (req, res) => {
   return res.json({ success: true, message: "OTP verified successfully" });
 });
 
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 10000;
 app.listen(PORT, () => {
   console.log("SnapVibe OTP server running on port " + PORT);
-});  
+});
