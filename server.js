@@ -18,36 +18,7 @@ const transporter = nodemailer.createTransport({
     pass: process.env.GMAIL_APP_PASSWORD
   }
 });
-app.get("/test-otp", (req, res) => {
-  res.send(
-    <html>
-      <body style="font-family: Arial; padding: 40px; background: #111; color: #fff;">
-        <h2>SnapVibe Live OTP Test</h2>
-        <button onclick="sendOtp()" style="padding: 15px 30px; font-size: 18px; cursor: pointer;">
-          Send OTP Now
-        </button>
-        <pre id="out" style="margin-top: 20px; background: #222; padding: 20px;"></pre>
-        <script>
-          async function sendOtp() {
-            const out = document.getElementById("out");
-            out.textContent = "Sending...";
-            try {
-              const r = await fetch("/send-otp", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ email: "ankitgamerz512@gmail.com" })
-              });
-              const d = await r.json();
-              out.textContent = JSON.stringify(d, null, 2);
-            } catch (e) {
-              out.textContent = e.message;
-            }
-          }
-        </script>
-      </body>
-    </html>
-  );
-
+app.get("/test-otp", (req, res) => { res.json({ status: "ok", email: "ankitgamerz512@gmail.com" }); 
 app.post("/send-otp", async (req, res) => {
   const email = (req.body.email || "").trim().toLowerCase();
   if (!email) {
