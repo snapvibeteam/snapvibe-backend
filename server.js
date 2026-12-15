@@ -9,7 +9,6 @@ app.use(express.json());
 app.use(cors());
 
 const otpStore = new Map();
-const RESEND_COOLDOWN_MS = 45 * 1000;
 
 const transporter = nodemailer.createTransport({
   service: "gmail",
@@ -19,8 +18,12 @@ const transporter = nodemailer.createTransport({
   }
 });
 
+app.get("/", (req, res) => {
+  res.send("SnapVibe OTP Server Running");
+});
+
 app.get("/test-otp", (req, res) => {
-  res.json({ status: "ok", email: "ankitgamerz512@gmail.com" });
+  res.json({ status: "ok", email: process.env.GMAIL_USER || "ok" });
 });
 
 app.post("/send-otp", async (req, res) => {
@@ -29,37 +32,19 @@ app.post("/send-otp", async (req, res) => {
     return res.status(400).json({ success: false, message: "Email is required" });
   }
 
-  const existing = otpStore.get(email);
-  const now = Date.now();
-  if (existing && existing.lastSentAt && now - existing.lastSentAt < RESEND_COOLDOWN_MS) {
-    const waitSec = Math.ceil((RESEND_COOLDOWN_MS - (now - existing.lastSentAt)) / 1000);
-    return res.status(429).json({
-      success: false,
-      message: "Please wait " + waitSec + "s before requesting another OTP"
-    });
-  }
-
   const otp = crypto.randomInt(100000, 999999).toString();
   const expiresAt = Date.now() + 5 * 60 * 1000;
-  otpStore.set(email, { otp, expiresAt, lastSentAt: now });
+  otpStore.set(email, { otp, expiresAt });
 
   try {
     await transporter.sendMail({
       from: '"SnapVibe" <' + process.env.GMAIL_USER + ">",
       to: email,
-      subject: "SnapVibe - Your 6-Digit Sign-Up OTP",
-      html:
-        '<div style="font-family: Arial, sans-serif; padding: 20px;">' +
-        '<h2 style="margin: 0; color: #111827;">SnapVibe</h2>' +
-        '<p style="color: #4b5563;">Use the 6-digit OTP below to complete your sign-up:</p>' +
-        '<div style="font-size: 28px; font-weight: bold; letter-spacing: 6px; margin: 16px 0; color: #2563eb;">' +
-        otp +
-        "</div>" +
-        '<p style="font-size: 12px; color: #6b7280;">Valid for 5 minutes.</p>' +
-        "</div>"
+      subject: "SnapVibe - Your 6-Digit OTP",
+      text: "Your SnapVibe OTP is: " + otp + " (Valid for 5 minutes)"
     });
 
-    return res.json({ success: true, message: "OTP sent to Gmail" });
+    return res.json({ success: true, message: "OTP sent" });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -78,14 +63,14 @@ app.post("/verify-otp", (req, res) => {
     return res.status(400).json({ success: false, message: "OTP expired. Please resend." });
   }
   if (record.otp !== otp) {
-    return res.status(400).json({ success: false, message: "Invalid 6-digit OTP" });
+    return res.status(400).json({ success: false, message: "Invalid OTP" });
   }
 
   otpStore.delete(email);
-  return res.json({ success: true, message: "OTP verified successfully" });
+  return res.json({ success: true, message: "OTP verified" });
 });
 
 const PORT = process.env.PORT || 10000;
 app.listen(PORT, () => {
-  console.log("SnapVibe OTP server running on port " + PORT);
+  console.log("Server running on port " + PORT);
 });
