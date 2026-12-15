@@ -84,4 +84,4 @@ app.post("/verify-otp", (req, res) => {
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log("SnapVibe OTP server running on port " + PORT);
-}); 
+});  
