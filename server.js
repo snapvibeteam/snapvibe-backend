@@ -6,21 +6,13 @@ const crypto = require("crypto");
 
 const PORT = process.env.PORT || 10000;
 
+const OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
+
 const otpStore = new Map();
 
 
 
-const getBrevoApiKey = () => String(process.env.BREVO_API_KEY || "").trim();
-
-const getSenderEmail = () =>
-
-  String(process.env.GMAIL_USER || process.env.SENDER_EMAIL || "").trim();
-
-const getSenderName = () => String(process.env.SENDER_NAME || "SnapVibe").trim();
-
-
-
-const sendJson = (res, statusCode, payload) => {
+function sendJson(res, statusCode, payload) {
 
   res.writeHead(statusCode, {
 
@@ -36,19 +28,25 @@ const sendJson = (res, statusCode, payload) => {
 
   res.end(JSON.stringify(payload));
 
-};
+}
 
 
 
-const parseBody = (req) =>
+function parseJsonBody(req) {
 
-  new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
 
     let raw = "";
 
     req.on("data", (chunk) => {
 
       raw += chunk;
+
+      if (raw.length > 1e6) {
+
+        reject(new Error("Request payload too large"));
+
+      }
 
     });
 
@@ -62,49 +60,63 @@ const parseBody = (req) =>
 
       } catch (err) {
 
-        reject(new Error("Invalid JSON body"));
+        reject(new Error("Invalid JSON body received by server"));
 
       }
 
     });
 
+    req.on("error", (err) => reject(err));
+
   });
+
+}
+
+
+
+function generateOtp() {
+
+  return String(crypto.randomInt(100000, 1000000));
+
+}
 
 
 
 const server = http.createServer(async (req, res) => {
 
-  const urlPath = (req.url || "/").split("?")[0];
-
-
-
   if (req.method === "OPTIONS") {
 
-    return sendJson(res, 204, {});
+    return sendJson(res, 200, { success: true });
 
   }
 
 
 
-  if (req.method === "GET" && urlPath === "/") {
-
-    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
-
-    return res.end("SnapVibe OTP Server Running");
-
-  }
+  const url = (req.url || "").split("?")[0];
 
 
 
-  if (req.method === "GET" && urlPath === "/test-otp") {
+  // Health & Config Check Endpoint
+
+  if (req.method === "GET" && (url === "/" || url === "/test-otp")) {
+
+    const apiKey = (process.env.BREVO_API_KEY || "").trim();
+
+    const senderEmail = (process.env.GMAIL_USER || "snapvibeteam@gmail.com").trim();
+
+
 
     return sendJson(res, 200, {
 
-      status: "ok",
+      success: true,
 
-      brevoConfigured: Boolean(getBrevoApiKey() && getSenderEmail()),
+      status: "SnapVibe OTP Backend is Live",
 
-      provider: "brevo-https",
+      brevoConfigured: Boolean(apiKey),
+
+      senderEmail,
+
+      activeOtps: otpStore.size,
 
     });
 
@@ -112,11 +124,13 @@ const server = http.createServer(async (req, res) => {
 
 
 
-  if (req.method === "POST" && urlPath === "/send-otp") {
+  // Send OTP Endpoint
+
+  if (req.method === "POST" && url === "/send-otp") {
 
     try {
 
-      const body = await parseBody(req);
+      const body = await parseJsonBody(req);
 
       const email = String(body.email || "").trim().toLowerCase();
 
@@ -128,7 +142,7 @@ const server = http.createServer(async (req, res) => {
 
           success: false,
 
-          message: "Valid email is required",
+          message: "Valid email address is required",
 
         });
 
@@ -136,21 +150,21 @@ const server = http.createServer(async (req, res) => {
 
 
 
-      const apiKey = getBrevoApiKey();
+      const apiKey = (process.env.BREVO_API_KEY || "").trim();
 
-      const senderEmail = getSenderEmail();
-
-      const senderName = getSenderName();
+      const senderEmail = (process.env.GMAIL_USER || "snapvibeteam@gmail.com").trim();
 
 
 
-      if (!apiKey || !senderEmail) {
+      if (!apiKey) {
 
-        return sendJson(res, 500, {
+        console.error("502 Reason: BREVO_API_KEY is missing in Render Environment");
+
+        return sendJson(res, 502, {
 
           success: false,
 
-          message: "BREVO_API_KEY or GMAIL_USER is missing on server",
+          message: "502 Reason: BREVO_API_KEY is missing in Render Environment variables",
 
         });
 
@@ -158,11 +172,63 @@ const server = http.createServer(async (req, res) => {
 
 
 
-      const otp = String(crypto.randomInt(100000, 999999));
+      const otp = generateOtp();
 
-      const expiresAt = Date.now() + 5 * 60 * 1000;
+      otpStore.set(email, {
 
-      otpStore.set(email, { otp, expiresAt });
+        otp,
+
+        expiresAt: Date.now() + OTP_EXPIRY_MS,
+
+      });
+
+
+
+      const brevoPayload = {
+
+        sender: {
+
+          name: "SnapVibe",
+
+          email: senderEmail,
+
+        },
+
+        to: [
+
+          {
+
+            email,
+
+          },
+
+        ],
+
+        subject: "Your SnapVibe Verification OTP",
+
+        htmlContent: `
+
+          <div style="font-family: Arial, sans-serif; padding: 20px; color: #111;">
+
+            <h2>SnapVibe Verification Code</h2>
+
+            <p>Your one-time password (OTP) for SnapVibe sign-up is:</p>
+
+            <div style="font-size: 28px; font-weight: bold; letter-spacing: 4px; margin: 16px 0; color: #2563eb;">
+
+              ${otp}
+
+            </div>
+
+            <p>This OTP is valid for 5 minutes. Do not share it with anyone.</p>
+
+          </div>
+
+        `,
+
+        textContent: `Your SnapVibe OTP is ${otp}. It is valid for 5 minutes.`,
+
+      };
 
 
 
@@ -172,41 +238,15 @@ const server = http.createServer(async (req, res) => {
 
         headers: {
 
+          accept: "application/json",
+
           "api-key": apiKey,
 
-          "Content-Type": "application/json",
-
-          Accept: "application/json",
+          "content-type": "application/json",
 
         },
 
-        body: JSON.stringify({
-
-          sender: {
-
-            name: senderName,
-
-            email: senderEmail,
-
-          },
-
-          to: [{ email }],
-
-          subject: "Your SnapVibe Verification OTP",
-
-          htmlContent:
-
-            '<div style="font-family:sans-serif"><h2>SnapVibe Verification</h2><p>Your OTP code is: <b>' +
-
-            otp +
-
-            "</b></p><p>It is valid for 5 minutes.</p></div>",
-
-          textContent:
-
-            "Your SnapVibe OTP is " + otp + ". It is valid for 5 minutes.",
-
-        }),
+        body: JSON.stringify(brevoPayload),
 
       });
 
@@ -218,13 +258,41 @@ const server = http.createServer(async (req, res) => {
 
       if (!response.ok) {
 
-        console.error("Brevo API Error:", response.status, data);
+        console.error("Brevo API Error:", {
+
+          status: response.status,
+
+          data,
+
+          senderUsed: senderEmail,
+
+          hasApiKey: Boolean(apiKey),
+
+        });
+
+
+
+        const reason =
+
+          data?.message ||
+
+          data?.error ||
+
+          `Brevo rejected request with status ${response.status}`;
+
+
 
         return sendJson(res, 502, {
 
           success: false,
 
-          message: data.message || "Failed to send OTP via Brevo API",
+          message: `502 Reason: ${reason} (Status: ${response.status})`,
+
+          brevoStatus: response.status,
+
+          brevoCode: data?.code || null,
+
+          brevoError: data,
 
         });
 
@@ -242,15 +310,15 @@ const server = http.createServer(async (req, res) => {
 
     } catch (err) {
 
-      console.error("Send OTP Error:", err);
+      console.error("Send OTP Catch Error:", err);
 
-      return sendJson(res, 500, {
+      return sendJson(res, 502, {
 
         success: false,
 
-        message: "Failed to send OTP",
+        message: `502 Reason: ${err?.message || "Unexpected server or network error"}`,
 
-        error: err.message,
+        errorName: err?.name || "Error",
 
       });
 
@@ -260,15 +328,31 @@ const server = http.createServer(async (req, res) => {
 
 
 
-  if (req.method === "POST" && urlPath === "/verify-otp") {
+  // Verify OTP Endpoint
+
+  if (req.method === "POST" && url === "/verify-otp") {
 
     try {
 
-      const body = await parseBody(req);
+      const body = await parseJsonBody(req);
 
       const email = String(body.email || "").trim().toLowerCase();
 
       const otp = String(body.otp || "").trim();
+
+
+
+      if (!email || !otp) {
+
+        return sendJson(res, 400, {
+
+          success: false,
+
+          message: "Email and OTP are required",
+
+        });
+
+      }
 
 
 
@@ -280,7 +364,7 @@ const server = http.createServer(async (req, res) => {
 
           success: false,
 
-          message: "OTP not found or expired",
+          message: "No OTP found for this email. Please request a new OTP.",
 
         });
 
@@ -296,7 +380,7 @@ const server = http.createServer(async (req, res) => {
 
           success: false,
 
-          message: "OTP has expired",
+          message: "OTP has expired. Please request a new OTP.",
 
         });
 
@@ -310,7 +394,7 @@ const server = http.createServer(async (req, res) => {
 
           success: false,
 
-          message: "Invalid OTP",
+          message: "Invalid OTP. Please check and try again.",
 
         });
 
@@ -330,13 +414,13 @@ const server = http.createServer(async (req, res) => {
 
     } catch (err) {
 
-      console.error("Verify OTP Error:", err);
+      console.error("Verify OTP Catch Error:", err);
 
-      return sendJson(res, 500, {
+      return sendJson(res, 502, {
 
         success: false,
 
-        message: "Failed to verify OTP",
+        message: `502 Reason: ${err?.message || "Unexpected verification server error"}`,
 
       });
 
@@ -350,7 +434,7 @@ const server = http.createServer(async (req, res) => {
 
     success: false,
 
-    message: "Route not found",
+    message: `Route not found: ${req.method} ${url}`,
 
   });
 
@@ -360,6 +444,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
 
-  console.log("Server running on port " + PORT);
+  console.log(`SnapVibe OTP server running on port ${PORT}`);
 
 });
