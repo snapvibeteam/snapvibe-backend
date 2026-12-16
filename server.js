@@ -1,97 +1,309 @@
-const http = require("http"), crypto = require("crypto"), otpStore = new Map();
+const http = require("http");
 
-const json = (res, code, data) => {
+const crypto = require("crypto");
 
-  res.writeHead(code, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS", "Access-Control-Allow-Headers": "Content-Type,Authorization" });
+const nodemailer = require("nodemailer");
 
-  res.end(JSON.stringify(data));
 
-};
 
-const readBody = (req) => new Promise((ok, fail) => {
+const PORT = process.env.PORT || 10000;
 
-  let s = "";
+const otpStore = new Map();
 
-  req.on("data", (c) => s += c);
 
-  req.on("end", () => { try { ok(s ? JSON.parse(s) : {}); } catch { fail(new Error("Invalid JSON")); } });
+
+const transporter = nodemailer.createTransport({
+
+  service: "gmail",
+
+  auth: {
+
+    user: process.env.GMAIL_USER,
+
+    pass: process.env.GMAIL_PASS,
+
+  },
 
 });
 
 
 
-http.createServer(async (req, res) => {
+const sendJson = (res, statusCode, payload) => {
 
-  const path = (req.url || "/").split("?")[0];
+  res.writeHead(statusCode, {
 
-  if (req.method === "OPTIONS") return json(res, 204, {});
+    "Content-Type": "application/json",
 
-  if (req.method === "GET" && path === "/") return res.end("SnapVibe OTP Server Running");
+    "Access-Control-Allow-Origin": "*",
 
-  if (req.method === "GET" && path === "/test-otp") return json(res, 200, { status: "ok", resendConfigured: Boolean(process.env.RESEND_API_KEY) });
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
 
+  });
 
-  if (req.method === "POST" && path === "/send-otp") {
+  res.end(JSON.stringify(payload));
 
-    const { email: rawEmail } = await readBody(req).catch(() => ({}));
-
-    const email = String(rawEmail || "").trim().toLowerCase();
-
-    if (!email) return json(res, 400, { success: false, message: "Email is required" });
-
-    if (!process.env.RESEND_API_KEY) return json(res, 500, { success: false, message: "RESEND_API_KEY is missing on server" });
+};
 
 
 
-    const otp = crypto.randomInt(100000, 999999).toString();
+const parseBody = (req) =>
 
-    otpStore.set(email, { otp, expiresAt: Date.now() + 5 * 60 * 1000 });
+  new Promise((resolve, reject) => {
+
+    let raw = "";
+
+    req.on("data", (chunk) => {
+
+      raw += chunk;
+
+    });
+
+    req.on("end", () => {
+
+      if (!raw) return resolve({});
+
+      try {
+
+        resolve(JSON.parse(raw));
+
+      } catch (err) {
+
+        reject(new Error("Invalid JSON body"));
+
+      }
+
+    });
+
+  });
+
+
+
+const server = http.createServer(async (req, res) => {
+
+  const urlPath = (req.url || "/").split("?")[0];
+
+
+
+  if (req.method === "OPTIONS") {
+
+    return sendJson(res, 204, {});
+
+  }
+
+
+
+  if (req.method === "GET" && urlPath === "/") {
+
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+
+    return res.end("SnapVibe OTP Server Running");
+
+  }
+
+
+
+  if (req.method === "GET" && urlPath === "/test-otp") {
+
+    return sendJson(res, 200, {
+
+      status: "ok",
+
+      gmailConfigured: Boolean(process.env.GMAIL_USER && process.env.GMAIL_PASS),
+
+    });
+
+  }
+
+
+
+  if (req.method === "POST" && urlPath === "/send-otp") {
 
     try {
 
-      const r = await fetch("https://api.resend.com/emails", {
+      const body = await parseBody(req);
 
-        method: "POST",
+      const email = String(body.email || "").trim().toLowerCase();
 
-        headers: { Authorization: "Bearer " + process.env.RESEND_API_KEY, "Content-Type": "application/json" },
 
-        body: JSON.stringify({ from: "SnapVibe <onboarding@resend.dev>", to: [email], subject: "SnapVibe - Your 6-Digit OTP", text: "Your SnapVibe OTP is: " + otp + " (Valid for 5 minutes)" })
+
+      if (!email || !email.includes("@")) {
+
+        return sendJson(res, 400, {
+
+          success: false,
+
+          message: "Valid email is required",
+
+        });
+
+      }
+
+
+
+      if (!process.env.GMAIL_USER || !process.env.GMAIL_PASS) {
+
+        return sendJson(res, 500, {
+
+          success: false,
+
+          message: "GMAIL_USER or GMAIL_PASS is missing on server",
+
+        });
+
+      }
+
+
+
+      const otp = String(crypto.randomInt(100000, 999999));
+
+      const expiresAt = Date.now() + 5 * 60 * 1000;
+
+      otpStore.set(email, { otp, expiresAt });
+
+
+
+      await transporter.sendMail({
+
+        from: '"SnapVibe" <' + process.env.GMAIL_USER + ">",
+
+        to: email,
+
+        subject: "Your SnapVibe Verification OTP",
+
+        text: "Your SnapVibe OTP is " + otp + ". It is valid for 5 minutes.",
 
       });
 
-      const d = await r.json().catch(() => ({}));
 
-      if (!r.ok) { otpStore.delete(email); return json(res, 500, { success: false, message: d.message || "Failed to send OTP via Resend" }); }
 
-      return json(res, 200, { success: true, message: "OTP sent" });
+      return sendJson(res, 200, {
 
-    } catch (e) { otpStore.delete(email); return json(res, 500, { success: false, message: e.message }); }
+        success: true,
+
+        message: "OTP sent successfully",
+
+      });
+
+    } catch (err) {
+
+      console.error("Send OTP Error:", err);
+
+      return sendJson(res, 500, {
+
+        success: false,
+
+        message: "Failed to send OTP",
+
+        error: err.message,
+
+      });
+
+    }
+
+  }
+
+
+
+  if (req.method === "POST" && urlPath === "/verify-otp") {
+
+    try {
+
+      const body = await parseBody(req);
+
+      const email = String(body.email || "").trim().toLowerCase();
+
+      const otp = String(body.otp || "").trim();
+
+
+
+      const record = otpStore.get(email);
+
+      if (!record) {
+
+        return sendJson(res, 400, {
+
+          success: false,
+
+          message: "OTP not found or expired",
+
+        });
+
+      }
+
+
+
+      if (Date.now() > record.expiresAt) {
+
+        otpStore.delete(email);
+
+        return sendJson(res, 400, {
+
+          success: false,
+
+          message: "OTP has expired",
+
+        });
+
+      }
+
+
+
+      if (record.otp !== otp) {
+
+        return sendJson(res, 400, {
+
+          success: false,
+
+          message: "Invalid OTP",
+
+        });
+
+      }
+
+
+
+      otpStore.delete(email);
+
+      return sendJson(res, 200, {
+
+        success: true,
+
+        message: "OTP verified successfully",
+
+      });
+
+    } catch (err) {
+
+      return sendJson(res, 400, {
+
+        success: false,
+
+        message: err.message || "Invalid request",
+
+      });
+
+    }
 
   }
 
 
 
-  if (req.method === "POST" && path === "/verify-otp") {
+  return sendJson(res, 404, {
 
-    const { email: rawEmail, otp: rawOtp } = await readBody(req).catch(() => ({}));
+    success: false,
 
-    const email = String(rawEmail || "").trim().toLowerCase(), otp = String(rawOtp || "").trim();
+    message: "Route not found",
 
-    const rec = otpStore.get(email);
+  });
 
-    if (!rec) return json(res, 400, { success: false, message: "No OTP found. Please resend." });
+});
 
-    if (Date.now() > rec.expiresAt) { otpStore.delete(email); return json(res, 400, { success: false, message: "OTP expired. Please resend." }); }
 
-    if (rec.otp !== otp) return json(res, 400, { success: false, message: "Invalid OTP" });
 
-    otpStore.delete(email);
+server.listen(PORT, () => {
 
-    return json(res, 200, { success: true, message: "OTP verified" });
+  console.log("Server running on port " + PORT);
 
-  }
-
-  json(res, 404, { success: false, message: "Route not found" });
-
-}).listen(process.env.PORT || 10000, () => console.log("Server running on port " + (process.env.PORT || 10000)));
+});
