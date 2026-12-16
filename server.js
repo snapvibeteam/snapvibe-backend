@@ -12,7 +12,9 @@ const otpStore = new Map();
 
 const getBrevoApiKey = () => String(process.env.BREVO_API_KEY || "").trim();
 
-const getSenderEmail = () => String(process.env.SENDER_EMAIL || "").trim();
+const getSenderEmail = () =>
+
+  String(process.env.GMAIL_USER || process.env.SENDER_EMAIL || "").trim();
 
 const getSenderName = () => String(process.env.SENDER_NAME || "SnapVibe").trim();
 
@@ -148,7 +150,7 @@ const server = http.createServer(async (req, res) => {
 
           success: false,
 
-          message: "BREVO_API_KEY or SENDER_EMAIL is missing on server",
+          message: "BREVO_API_KEY or GMAIL_USER is missing on server",
 
         });
 
