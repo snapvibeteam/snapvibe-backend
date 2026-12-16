@@ -10,7 +10,11 @@ const otpStore = new Map();
 
 
 
-const getResendApiKey = () => String(process.env.RESEND_API_KEY || "").trim();
+const getBrevoApiKey = () => String(process.env.BREVO_API_KEY || "").trim();
+
+const getSenderEmail = () => String(process.env.SENDER_EMAIL || "").trim();
+
+const getSenderName = () => String(process.env.SENDER_NAME || "SnapVibe").trim();
 
 
 
@@ -96,9 +100,9 @@ const server = http.createServer(async (req, res) => {
 
       status: "ok",
 
-      resendConfigured: Boolean(getResendApiKey()),
+      brevoConfigured: Boolean(getBrevoApiKey() && getSenderEmail()),
 
-      provider: "resend-https",
+      provider: "brevo-https",
 
     });
 
@@ -130,15 +134,21 @@ const server = http.createServer(async (req, res) => {
 
 
 
-      const apiKey = getResendApiKey();
+      const apiKey = getBrevoApiKey();
 
-      if (!apiKey) {
+      const senderEmail = getSenderEmail();
+
+      const senderName = getSenderName();
+
+
+
+      if (!apiKey || !senderEmail) {
 
         return sendJson(res, 500, {
 
           success: false,
 
-          message: "RESEND_API_KEY is missing on server",
+          message: "BREVO_API_KEY or SENDER_EMAIL is missing on server",
 
         });
 
@@ -154,33 +164,35 @@ const server = http.createServer(async (req, res) => {
 
 
 
-      const fromAddress =
-
-        process.env.FROM_EMAIL || "SnapVibe <onboarding@resend.dev>";
-
-
-
-      const response = await fetch("https://api.resend.com/emails", {
+      const response = await fetch("https://api.brevo.com/v3/smtp/email", {
 
         method: "POST",
 
         headers: {
 
-          Authorization: "Bearer " + apiKey,
+          "api-key": apiKey,
 
           "Content-Type": "application/json",
+
+          Accept: "application/json",
 
         },
 
         body: JSON.stringify({
 
-          from: fromAddress,
+          sender: {
 
-          to: [email],
+            name: senderName,
+
+            email: senderEmail,
+
+          },
+
+          to: [{ email }],
 
           subject: "Your SnapVibe Verification OTP",
 
-          html:
+          htmlContent:
 
             '<div style="font-family:sans-serif"><h2>SnapVibe Verification</h2><p>Your OTP code is: <b>' +
 
@@ -188,7 +200,9 @@ const server = http.createServer(async (req, res) => {
 
             "</b></p><p>It is valid for 5 minutes.</p></div>",
 
-          text: "Your SnapVibe OTP is " + otp + ". It is valid for 5 minutes.",
+          textContent:
+
+            "Your SnapVibe OTP is " + otp + ". It is valid for 5 minutes.",
 
         }),
 
@@ -202,13 +216,13 @@ const server = http.createServer(async (req, res) => {
 
       if (!response.ok) {
 
-        console.error("Resend API Error:", response.status, data);
+        console.error("Brevo API Error:", response.status, data);
 
         return sendJson(res, 502, {
 
           success: false,
 
-          message: data.message || "Failed to send OTP via Resend API",
+          message: data.message || "Failed to send OTP via Brevo API",
 
         });
 
@@ -314,11 +328,13 @@ const server = http.createServer(async (req, res) => {
 
     } catch (err) {
 
-      return sendJson(res, 400, {
+      console.error("Verify OTP Error:", err);
+
+      return sendJson(res, 500, {
 
         success: false,
 
-        message: err.message || "Invalid request",
+        message: "Failed to verify OTP",
 
       });
 
