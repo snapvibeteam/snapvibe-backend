@@ -12,6 +12,12 @@ const otpStore = new Map();
 
 
 
+const getGmailPass = () =>
+
+  String(process.env.GMAIL_APP_PASSWORD || "").replace(/\s+/g, "");
+
+
+
 const transporter = nodemailer.createTransport({
 
   service: "gmail",
@@ -20,7 +26,7 @@ const transporter = nodemailer.createTransport({
 
     user: process.env.GMAIL_USER,
 
-    pass: process.env.GMAIL_PASS,
+    pass: getGmailPass(),
 
   },
 
@@ -110,7 +116,7 @@ const server = http.createServer(async (req, res) => {
 
       status: "ok",
 
-      gmailConfigured: Boolean(process.env.GMAIL_USER && process.env.GMAIL_PASS),
+      gmailConfigured: Boolean(process.env.GMAIL_USER && getGmailPass()),
 
     });
 
@@ -142,13 +148,13 @@ const server = http.createServer(async (req, res) => {
 
 
 
-      if (!process.env.GMAIL_USER || !process.env.GMAIL_PASS) {
+      if (!process.env.GMAIL_USER || !getGmailPass()) {
 
         return sendJson(res, 500, {
 
           success: false,
 
-          message: "GMAIL_USER or GMAIL_PASS is missing on server",
+          message: "GMAIL_USER or GMAIL_APP_PASSWORD is missing on server",
 
         });
 
