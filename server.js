@@ -2,8 +2,6 @@ const http = require("http");
 
 const crypto = require("crypto");
 
-const nodemailer = require("nodemailer");
-
 
 
 const PORT = process.env.PORT || 10000;
@@ -12,25 +10,7 @@ const otpStore = new Map();
 
 
 
-const getGmailPass = () =>
-
-  String(process.env.GMAIL_APP_PASSWORD || "").replace(/\s+/g, "");
-
-
-
-const transporter = nodemailer.createTransport({
-
-  service: "gmail",
-
-  auth: {
-
-    user: process.env.GMAIL_USER,
-
-    pass: getGmailPass(),
-
-  },
-
-});
+const getResendApiKey = () => String(process.env.RESEND_API_KEY || "").trim();
 
 
 
@@ -116,7 +96,9 @@ const server = http.createServer(async (req, res) => {
 
       status: "ok",
 
-      gmailConfigured: Boolean(process.env.GMAIL_USER && getGmailPass()),
+      resendConfigured: Boolean(getResendApiKey()),
+
+      provider: "resend-https",
 
     });
 
@@ -148,13 +130,15 @@ const server = http.createServer(async (req, res) => {
 
 
 
-      if (!process.env.GMAIL_USER || !getGmailPass()) {
+      const apiKey = getResendApiKey();
+
+      if (!apiKey) {
 
         return sendJson(res, 500, {
 
           success: false,
 
-          message: "GMAIL_USER or GMAIL_APP_PASSWORD is missing on server",
+          message: "RESEND_API_KEY is missing on server",
 
         });
 
@@ -170,17 +154,65 @@ const server = http.createServer(async (req, res) => {
 
 
 
-      await transporter.sendMail({
+      const fromAddress =
 
-        from: '"SnapVibe" <' + process.env.GMAIL_USER + ">",
+        process.env.FROM_EMAIL || "SnapVibe <onboarding@resend.dev>";
 
-        to: email,
 
-        subject: "Your SnapVibe Verification OTP",
 
-        text: "Your SnapVibe OTP is " + otp + ". It is valid for 5 minutes.",
+      const response = await fetch("https://api.resend.com/emails", {
+
+        method: "POST",
+
+        headers: {
+
+          Authorization: "Bearer " + apiKey,
+
+          "Content-Type": "application/json",
+
+        },
+
+        body: JSON.stringify({
+
+          from: fromAddress,
+
+          to: [email],
+
+          subject: "Your SnapVibe Verification OTP",
+
+          html:
+
+            '<div style="font-family:sans-serif"><h2>SnapVibe Verification</h2><p>Your OTP code is: <b>' +
+
+            otp +
+
+            "</b></p><p>It is valid for 5 minutes.</p></div>",
+
+          text: "Your SnapVibe OTP is " + otp + ". It is valid for 5 minutes.",
+
+        }),
 
       });
+
+
+
+      const data = await response.json().catch(() => ({}));
+
+
+
+      if (!response.ok) {
+
+        console.error("Resend API Error:", response.status, data);
+
+        return sendJson(res, 502, {
+
+          success: false,
+
+          message: data.message || "Failed to send OTP via Resend API",
+
+        });
+
+      }
 
 
 
