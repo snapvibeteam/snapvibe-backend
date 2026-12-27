@@ -96,6 +96,14 @@ function generateOtp() {
   return String(crypto.randomInt(100000, 1000000));
 }
 
+function normalizeEmail(email = "") {
+  return String(email || "").trim().toLowerCase();
+}
+
+function getEmailDocId(email) {
+  return crypto.createHash("sha256").update(normalizeEmail(email)).digest("hex");
+}
+
 async function verifyFirebaseAuth(req) {
   if (!firebaseReady) {
     return { ok: false, status: 503, message: `Firebase not ready: ${firebaseInitError}` };
@@ -137,17 +145,30 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  // Send OTP Endpoint
+  // Send OTP Endpoint (with one-time Gmail signup lock)
   if (req.method === "POST" && url === "/send-otp") {
     try {
       const body = await parseJsonBody(req);
-      const email = String(body.email || "").trim().toLowerCase();
+      const email = normalizeEmail(body.email);
 
       if (!email || !email.includes("@")) {
         return sendJson(res, 400, {
           success: false,
           message: "Valid email address is required",
         });
+      }
+
+      // Check if this Gmail has already been used for signup
+      if (firebaseReady && firestoreDb) {
+        const registryRef = firestoreDb.collection("users_registry").doc(getEmailDocId(email));
+        const existingSnap = await registryRef.get();
+        if (existingSnap.exists) {
+          return sendJson(res, 409, {
+            success: false,
+            code: "GMAIL_ALREADY_USED",
+            message: "Your Gmail is already used.",
+          });
+        }
       }
 
       const apiKey = (process.env.BREVO_API_KEY || "").trim();
@@ -239,11 +260,11 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Verify OTP Endpoint
+  // Verify OTP Endpoint (with transaction lock to prevent duplicate signup)
   if (req.method === "POST" && url === "/verify-otp") {
     try {
       const body = await parseJsonBody(req);
-      const email = String(body.email || "").trim().toLowerCase();
+      const email = normalizeEmail(body.email);
       const otp = String(body.otp || "").trim();
 
       if (!email || !otp) {
@@ -276,12 +297,37 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
+      // Lock Gmail in Firestore registry so it cannot sign up again
+      if (firebaseReady && firestoreDb) {
+        const registryRef = firestoreDb.collection("users_registry").doc(getEmailDocId(email));
+        await firestoreDb.runTransaction(async (tx) => {
+          const snap = await tx.get(registryRef);
+          if (snap.exists) {
+            const err = new Error("Your Gmail is already used.");
+            err.statusCode = 409;
+            throw err;
+          }
+          tx.set(registryRef, {
+            email,
+            locked: true,
+            usedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        });
+      }
+
       otpStore.delete(email);
       return sendJson(res, 200, {
         success: true,
         message: "OTP verified successfully",
       });
     } catch (err) {
+      if (err && err.statusCode === 409) {
+        return sendJson(res, 409, {
+          success: false,
+          code: "GMAIL_ALREADY_USED",
+          message: "Your Gmail is already used.",
+        });
+      }
       console.error("Verify OTP Catch Error:", err);
       return sendJson(res, 502, {
         success: false,
